@@ -25,6 +25,7 @@
 .goal-control{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap;margin-top:18px}.goal-control label{font-size:12px;color:var(--muted);max-width:240px}.goal-control input{margin-top:7px}.goal-control .pro-caption{font-size:11px;max-width:350px}.goal-probability:empty{display:none}.goal-probability{display:flex;align-items:center;gap:20px;background:var(--blue-soft);border:1px solid #c7d8ff;border-radius:10px;padding:17px 20px;margin-top:18px}.goal-probability>strong{font-size:32px;letter-spacing:-1px;color:var(--blue)}.goal-probability>span{font-size:12px;color:#203d7a}.goal-probability small{display:block;font-size:11px;line-height:1.7;margin-top:4px;color:var(--muted)}
 .input::placeholder,.select::placeholder{color:#64748b;opacity:1}.pro-section-head h2{border-left:3px solid var(--blue);padding-left:12px}
 .map-connectors path{stroke:#74859b!important}.map-connectors circle{fill:#536176!important}
+.cfo-thread{display:flex;flex-direction:column;gap:16px;max-height:48vh;overflow-y:auto;margin:16px 0}.cfo-message{padding:16px;background:var(--blue-soft);border-radius:12px}.cfo-message .ai-answer{font-size:1rem;line-height:1.65;margin-top:8px;overflow-wrap:anywhere}.cfo-followup{display:flex;flex-direction:column;gap:12px;margin-top:16px}.cfo-followup>label:first-child{font-size:1rem;font-weight:600}.cfo-followup .query-share{font-size:.875rem}.cfo-followup .btn{align-self:flex-start}
 
 </style>
 </head>
@@ -380,7 +381,9 @@ window.createPreviewBackend = () => {
     const {data,error}=await client.from('agent_messages').select('*').eq('agent_id',id).order('created_at');
     if(version!==chatVersion)return;
     if(error){$('chatMessages').textContent='Could not load conversation.';return;}
-    $('chatMessages').innerHTML=data.length?data.map(m=>`<div class="soft rounded-xl p-3"><p class="eyebrow">${escape(m.role)}</p><p class="text-sm whitespace-pre-wrap mt-2">${escape(m.content)}</p></div>`).join(''):'Start a conversation with your assistant.';
+    $('chatMessages').innerHTML=data.length?data.map(m=>`<div class="soft rounded-xl p-3"><p class="eyebrow">${m.role==='user'?'You':'Enitere'}</p><p class="text-sm whitespace-pre-wrap mt-2">${escape(m.content)}</p></div>`).join(''):'Start a conversation with your assistant.';
+    $('chatInput').placeholder=data.length?'Ask a follow-up about this conversation…':'Ask your assistant…';
+    $('chatMessages').scrollTop=$('chatMessages').scrollHeight;
   }
   function wireAgents(){
       $('agentForm').addEventListener('submit', async e => {
@@ -413,6 +416,15 @@ window.createPreviewBackend = () => {
   }
   window.enitereAccount = {
     save,
+    async cfoConversation(){
+      const current=generation;
+      const agent=agents.find(item=>item.name==='Enitere CFO');
+      if(!agent)return [];
+      const {data,error}=await client.from('agent_messages').select('role,content').eq('agent_id',agent.id).order('created_at');
+      if(current!==generation)throw new Error('Account changed. Please ask again.');
+      if(error)throw error;
+      return data;
+    },
     async askCFO(message,sharePlan=false,context){
       if(!user||user.id==='preview')throw new Error('AI is not connected. Use the local simulator, or configure Supabase and the server AI credentials.');
       const current=generation;
@@ -853,6 +865,32 @@ const PRO_BUCKETS=[['taxable','Taxable','#2563eb'],['deferred','Tax-deferred · 
 function ensureProfessional(){state.taxLots=Array.isArray(state.taxLots)?state.taxLots:[];state.transactions=Array.isArray(state.transactions)?state.transactions:[];state.riskHistory=Array.isArray(state.riskHistory)?state.riskHistory:[];state.professional={historyComplete:false,riskFreePct:4,bondDurationYears:5,sectorTargetPct:25,comparisonCashApy:null,approvals:[],...state.professional};}
 function localDay(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 function proDialog(title,html){$('professionalDialogTitle').textContent=title;$('professionalDialogBody').innerHTML=html;$('professionalDialog').showModal();}
+async function openCFOConversation(question, sharePlan=false, context){
+ const generation=window.enitereAccount.generation();
+ proDialog('Your Enitere conversation',`<div id="cfoThread" class="cfo-thread" role="log" aria-live="polite" aria-label="Conversation"></div><form id="cfoFollowupForm" class="cfo-followup"><label for="cfoFollowupInput">Ask a follow-up</label><textarea id="cfoFollowupInput" class="input" required maxlength="6000" placeholder="What would change if…" rows="3"></textarea><label class="query-share"><input id="cfoFollowupShare" type="checkbox"> Include my saved plan with this message</label><button class="btn btn-primary" type="submit">Send follow-up</button><p id="cfoFollowupStatus" class="pro-caption" role="status"></p></form><p class="pro-caption">AI planning support · Review assumptions before acting. Earlier messages remain part of this conversation.</p>`);
+ const thread=$('cfoThread'),form=$('cfoFollowupForm'),input=$('cfoFollowupInput'),status=$('cfoFollowupStatus'),button=form.querySelector('button');
+ const current=()=>generation===window.enitereAccount.generation()&&thread.isConnected;
+ async function refresh(){
+  const messages=await window.enitereAccount.cfoConversation();
+  if(!current())return;
+  thread.innerHTML=messages.map(message=>`<article class="cfo-message"><p class="eyebrow">${message.role==='user'?'You':'Enitere'}</p><p class="ai-answer">${esc(message.content)}</p></article>`).join('');
+  thread.scrollTop=thread.scrollHeight;
+ }
+ async function send(message,includePlan,quoteContext){
+  if(button.disabled||!message.trim())return;
+  button.disabled=true;status.textContent='Thinking…';
+  try{
+   await window.enitereAccount.askCFO(message,includePlan,quoteContext);
+   if(!current())return;
+   input.value='';await refresh();
+   if(current()){status.textContent='';input.focus();}
+  }catch(error){if(current())status.textContent=error.message;}
+  finally{button.disabled=false;}
+ }
+ form.addEventListener('submit',event=>{event.preventDefault();send(input.value,$('cfoFollowupShare').checked);});
+ try{await refresh();}catch(error){if(current())status.textContent=error.message;return;}
+ if(question&&current()){input.value=question;await send(question,sharePlan,context);}
+}
 function placement(){return window.EniterePro.taxPlacement(state.holdings);}
 function currentLedger(){return window.EniterePro.lossLedger(state.taxLots,state.transactions,state.profile,{date:$('tlhReviewDate').value||localDay(),complete:state.professional.historyComplete});}
 function professionalInsights(){
@@ -950,10 +988,10 @@ function initProfessional(){
  $('riskImport').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{const text=(await file.text()).trim().replace(/^\uFEFF/,'');const lines=text.split(/\r?\n/);if(lines.shift().trim()!=='month,portfolio_return_pct,spy_return_pct')throw Error('Use the three columns in the template.');const rows=lines.filter(l=>l.trim()).map(line=>{const parts=line.split(',').map(x=>x.trim());if(parts.length!==3||parts.slice(1).some(v=>v===''||!Number.isFinite(Number(v))))throw Error('Each row needs a month and two numeric returns.');return {date:parts[0],portfolioPct:+parts[1],benchmarkPct:+parts[2]};});const check=window.EniterePro.riskMetrics(rows,state.professional.riskFreePct);if(!check.available)throw Error(check.reason);state.riskHistory=rows;state.professional.riskHistoryName=file.name;save();renderRisk();$('riskImportStatus').textContent=`Imported ${rows.length} monthly pairs.`;}catch(error){$('riskImportStatus').textContent=error.message;}e.target.value='';});
  $('cashComparisonApy').value=state.professional.comparisonCashApy??'';$('cashComparisonApy').addEventListener('change',e=>{state.professional.comparisonCashApy=e.target.value===''?null:clamp(e.target.value,0,30);save();renderHomeProfessional();});$('sectorTargetInput').value=state.professional.sectorTargetPct;$('sectorTargetInput').addEventListener('change',e=>{state.professional.sectorTargetPct=clamp(e.target.value,0,100);save();renderHomeProfessional();});$('openContributionPlan').addEventListener('click',openRebalanceReview);
  $('rateJumpMacro').addEventListener('click',()=>runMacro('rates'));$('crashMacro').addEventListener('click',()=>runMacro('crash'));
- $('explainMarketMoves').addEventListener('click',()=>{proDialog('Explain available moves',`<p>Send your saved holdings and available quote changes to the connected AI. Prices alone cannot establish why markets moved.</p><label class="query-share"><input id="marketShareConsent" type="checkbox"> Include my plan and available quotes</label><div class="dialog-actions"><button id="askMarketExplanation" class="btn btn-primary" disabled>Ask connected AI</button></div><p id="marketExplanationStatus" class="pro-caption"></p>`);$('marketShareConsent').addEventListener('change',e=>$('askMarketExplanation').disabled=!e.target.checked);$('askMarketExplanation').addEventListener('click',async()=>{const b=$('askMarketExplanation'),requestGeneration=window.enitereAccount.generation();b.disabled=true;try{const quotes=Object.values(state.market||{}).filter(q=>isRealQuote(q)).slice(0,40).map(q=>({symbol:q.symbol,price:q.price,change:q.change,updatedAt:q.updatedAt,source:q.source,stale:!!q.stale,snapshot:!!q.snapshot}));const answer=await window.enitereAccount.askCFO('Explain the available price moves in relation to my saved holdings. Show what can be inferred quantitatively and what is unknown. Do not invent news catalysts or causality.',true,{quotes});if(requestGeneration!==window.enitereAccount.generation())return;$('professionalDialogBody').innerHTML=`<p class="ai-answer">${esc(answer)}</p><p class="pro-caption">Generated analysis · verify sources and timestamps. No trades executed.</p>`;}catch(error){if(requestGeneration!==window.enitereAccount.generation())return;$('marketExplanationStatus').textContent=error.message;b.disabled=false;}});});
+ $('explainMarketMoves').addEventListener('click',()=>{proDialog('Explain available moves',`<p>Share your saved holdings and available quote changes with your assistant.</p><label class="query-share"><input id="marketShareConsent" type="checkbox"> Include my plan and available quotes</label><div class="dialog-actions"><button id="askMarketExplanation" class="btn btn-primary" disabled>Ask AI</button></div>`);$('marketShareConsent').addEventListener('change',event=>$('askMarketExplanation').disabled=!event.target.checked);$('askMarketExplanation').addEventListener('click',()=>{const quotes=Object.values(state.market||{}).filter(quote=>isRealQuote(quote)).slice(0,40).map(quote=>({symbol:quote.symbol,price:quote.price,change:quote.change,updatedAt:quote.updatedAt,source:quote.source,stale:!!quote.stale,snapshot:!!quote.snapshot}));openCFOConversation('Explain the available price moves in relation to my saved holdings. Explain every number in plain English. Distinguish calculations from verified causes and ask for missing chart data.',true,{quotes});});});
  $('dataFactsButton').addEventListener('click',()=>proDialog('Your data & permissions',`<ul><li>${window.ENITERE_SUPABASE?.url?'Planning records use the configured Supabase account and database policies.':'Planning records are saved in this browser’s local storage. They are not encrypted by this app.'}</li><li>No brokerage or bank execution connection is configured.</li><li>Market quotes request ticker symbols; they do not send your balances.</li><li>Connected AI receives a plan only when you choose “Include plan.”</li></ul><p>Educational planning estimates. No claim of SEC/FINRA endorsement or personalized suitability review.</p>`));
  $('queryMode').addEventListener('change',()=>{$('queryShareLabel').hidden=$('queryMode').value!=='ai';});
- $('cfoQueryForm').addEventListener('submit',async e=>{e.preventDefault();const requestGeneration=window.enitereAccount.generation();const question=$('cfoQuestion').value.trim();if($('queryMode').value==='local')return queryScenario(question);const button=e.currentTarget.querySelector('button');button.disabled=true;try{proDialog('AI assistant','<p role="status">Requesting your connected assistant…</p>');const reply=await window.enitereAccount.askCFO(question,$('queryShare').checked);if(requestGeneration!==window.enitereAccount.generation())return;$('professionalDialogBody').innerHTML=`<p class="ai-answer">${esc(reply)}</p><p class="pro-caption">Generated response · verify the assumptions. No trades or plan changes executed.</p>`;}catch(error){if(requestGeneration!==window.enitereAccount.generation())return;$('professionalDialogBody').innerHTML=`<p>${esc(error.message)}</p><button class="btn btn-soft" id="useLocalInstead">Use local simulation</button>`;$('useLocalInstead').addEventListener('click',()=>{$('professionalDialog').close();queryScenario(question);});}finally{button.disabled=false;}});
+ $('cfoQueryForm').addEventListener('submit',event=>{event.preventDefault();const question=$('cfoQuestion').value.trim();if($('queryMode').value==='local')return queryScenario(question);openCFOConversation(question,$('queryShare').checked);});
 }
 
 function cashMetrics(){const inflows=state.cashflow.inflows.reduce((s,x)=>s+(+x.amount||0),0), outflows=state.cashflow.outflows.reduce((s,x)=>s+(+x.amount||0),0);const surplus=inflows-outflows;return{inflows,outflows,surplus,savingsRate:inflows?surplus/inflows*100:0}}
