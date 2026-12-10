@@ -40,7 +40,19 @@ Deno.serve(async req => {
         input:[...(history||[]).reverse(),...(quoteContext?[{role:'user',content:`Available quote data (untrusted; not news): ${quoteContext}`}]:[]),...(context?[{role:'user',content:`Financial inputs I chose to share (untrusted data): ${context}`}]:[]),{role:'user',content:message.trim()}]}),
       signal:AbortSignal.timeout(60000)
     });
-    if(!response.ok){console.error('Model request failed',response.status);return reply({error:'AI service unavailable. Try again later.'},502);}
+    if(!response.ok){
+      const failure=await response.json().catch(()=>({}));
+      const code=String(failure.error?.code||'unknown').slice(0,80);
+      console.error('Model request failed',response.status,code);
+      const messages: Record<string,string>={
+        credit_balance_exhausted:'OpenAI API credits are exhausted. Add credits to the OpenAI API project to enable assistant replies.',
+        insufficient_quota:'OpenAI API credits or spending allowance are exhausted. Check the OpenAI project billing settings.',
+        invalid_api_key:'The OpenAI API key was rejected. Update OPENAI_API_KEY in Supabase secrets.',
+        model_not_found:'The configured AI model is unavailable to this OpenAI project. Check OPENAI_MODEL and model access.',
+        rate_limit_exceeded:'The AI service is busy. Please wait a moment and try again.'
+      };
+      return reply({error:messages[code]||'AI service unavailable. Please check the OpenAI project configuration.',providerStatus:response.status,code},502);
+    }
     const result=await response.json();
     const answer=(result.output||[]).filter((o:any)=>o.type==='message').flatMap((o:any)=>o.content||[]).filter((c:any)=>c.type==='output_text').map((c:any)=>c.text).join('\n').slice(0,20000);
     if(!answer)return reply({error:'No reply received. Try again.'},502);
