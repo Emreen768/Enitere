@@ -244,8 +244,8 @@
 <script>
 // Public client credentials only. Never put a service-role or secret key here.
 window.ENITERE_SUPABASE = {
-  url: '',
-  publishableKey: ''
+  url: 'https://jwhxskfgpsmgrscflife.supabase.co',
+  publishableKey: 'sb_publishable_jf0Aeym57wUGSc0V4ss6yA_B_8Ed5ZO'
 };
 
 </script>
@@ -287,6 +287,14 @@ window.createPreviewBackend = () => {
   let client, user, hooks, timer, pending, writing = false, generation = 0, agents = [], loading = false, activeAgent, chatVersion = 0;
   const status = text => { $('syncStatus').textContent = user?.id==='preview'?text.replace('Saved to your account','Saved on this device'):text; };
   function notice(text) { $('authMessage').textContent = text; }
+  async function chatErrorMessage(data, error) {
+    if (data?.error) return data.error;
+    try {
+      const body = await error?.context?.json();
+      if (typeof body?.error === 'string') return body.error;
+    } catch {}
+    return error?.message || 'Unable to complete this message. Please retry.';
+  }
   function gate(message = '') {
     $('workspace').hidden = true; $('workspace').style.display = 'none';
     document.querySelector('.mobile-nav').style.visibility = 'hidden';
@@ -397,7 +405,7 @@ window.createPreviewBackend = () => {
       try {
         const {data,error}=await client.functions.invoke('agent-chat',{body:{agentId,message,sharePlan:$('sharePlan').checked}});
         if(current!==generation||version!==chatVersion)return;
-        if(error||data?.error)throw new Error(data?.error||error.message);
+        if(error||data?.error)throw new Error(await chatErrorMessage(data,error));
         $('chatInput').value='';await openChat(agentId);
       }catch(e){if(current===generation&&version===chatVersion)$('chatStatus').textContent=e.message;}
       finally{button.disabled=false;}
@@ -411,7 +419,7 @@ window.createPreviewBackend = () => {
       let agent=agents.find(a=>a.name==='Enitere CFO');
       if(!agent){const {data,error}=await client.from('agents').insert({user_id:user.id,name:'Enitere CFO',specialty:'Explainable financial planning',instructions:'Use the supplied facts and show assumptions. Do not invent market causes, tax brackets, return history, trades, or account capabilities. Never claim an action was executed.'}).select().single();if(error)throw error;if(current!==generation)throw new Error('Account changed. Please ask again.');agent=data;agents.push(agent);renderAgents();}
       const {data,error}=await client.functions.invoke('agent-chat',{body:{agentId:agent.id,message,sharePlan,context}});
-      if(current!==generation)throw new Error('Account changed. Please ask again.');if(error||data?.error)throw new Error(data?.error||error.message);return data.answer;
+      if(current!==generation)throw new Error('Account changed. Please ask again.');if(error||data?.error)throw new Error(await chatErrorMessage(data,error));return data.answer;
     },
     generation:()=>generation,
     async signOut() {

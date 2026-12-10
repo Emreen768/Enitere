@@ -1,0 +1,3 @@
+[functions.agent-chat]
+# The function validates the user's token with auth.getUser itself.
+verify_jwt = false
