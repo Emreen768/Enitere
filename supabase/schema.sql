@@ -16,7 +16,7 @@ create table if not exists public.agents (
 create index if not exists agents_user_id_idx on public.agents(user_id);
 alter table public.financial_plans enable row level security;
 alter table public.agents enable row level security;
-revoke all on public.financial_plans, public.agents from anon;
+revoke all on public.financial_plans, public.agents from anon, authenticated;
 grant select, insert, update, delete on public.financial_plans, public.agents to authenticated;
 drop policy if exists own_plan on public.financial_plans;
 create policy own_plan on public.financial_plans for all to authenticated
